@@ -2,3 +2,7 @@ node_modules/
 *.log
 .DS_Store
 kassensturz-*.json
+
+# Bilder/Screenshots, die nur zur Abstimmung dienen
+*.bmp
+Screenshot*.png
