@@ -1,45 +1,137 @@
-'use strict';
 /* global Logik */
+import { auth, db, fa, fs } from './firebase.js';
 
-const SPEICHER_SCHLUESSEL = 'kassensturz-v1';
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+const ALTER_SPEICHER = 'kassensturz-v1'; // localStorage der ersten, rein lokalen Version
 
 // ---------- Zustand ----------
-let zustand = laden();
+let nutzer = null;          // Firebase-User
+let haushalt = null;        // { id, mitglieder, personen }
+let eintraege = [];
 let bearbeiteId = null;
+let abmeldenHaushalte = null;
+let abmeldenEintraege = null;
 
-function laden() {
+const name = (i) => haushalt.personen[i];
+const meinIndex = () => Math.max(0, haushalt.mitglieder.indexOf(meineMail()));
+const meineMail = () => (nutzer?.email || '').toLowerCase();
+const heute = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const centAlsText = (c) => (c / 100).toFixed(2).replace('.', ',');
+const eintragRef = (id) => fs.doc(db, 'haushalte', haushalt.id, 'eintraege', id);
+const neueId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
+
+function zeigeAnsicht(welche) {
+  for (const a of ['laden', 'anmelden', 'einrichten', 'app']) $(`#ansicht-${a}`).hidden = a !== welche;
+  $('#btn-einstellungen').hidden = welche !== 'app';
+}
+
+// ---------- Anmeldung ----------
+fa.onAuthStateChanged(auth, (u) => {
+  nutzer = u;
+  abmeldenHaushalte?.();
+  abmeldenEintraege?.();
+  haushalt = null;
+  eintraege = [];
+  if (!u) { zeigeAnsicht('anmelden'); return; }
+  $$('.meine-mail').forEach((el) => { el.textContent = meineMail(); });
+  zeigeAnsicht('laden');
+  beobachteHaushalt();
+});
+
+$('#btn-anmelden').addEventListener('click', async () => {
+  const provider = new fa.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  $('#fehler-anmelden').textContent = '';
   try {
-    const roh = localStorage.getItem(SPEICHER_SCHLUESSEL);
-    if (roh) return pruefeDaten(JSON.parse(roh));
+    await fa.signInWithPopup(auth, provider);
   } catch (e) {
-    console.warn('Gespeicherte Daten unlesbar, starte neu.', e);
+    if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) {
+      await fa.signInWithRedirect(auth, provider);
+    } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+      $('#fehler-anmelden').textContent = e.code === 'auth/unauthorized-domain'
+        ? `Diese Adresse (${location.hostname}) ist in Firebase noch nicht freigegeben (Authentication → Settings → Authorized domains).`
+        : 'Anmeldung fehlgeschlagen: ' + (e.code || e.message);
+    }
   }
-  return { personen: ['Person A', 'Person B'], eintraege: [] };
+});
+
+$$('.btn-abmelden').forEach((b) => b.addEventListener('click', () => {
+  if ($('#dlg-einstellungen').open) $('#dlg-einstellungen').close();
+  fa.signOut(auth);
+}));
+
+// ---------- Haushalt ----------
+function beobachteHaushalt() {
+  const q = fs.query(fs.collection(db, 'haushalte'), fs.where('mitglieder', 'array-contains', meineMail()));
+  abmeldenHaushalte = fs.onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+    if (snap.empty) {
+      // Leerer Cache heißt noch nicht "kein Haushalt" – auf den Server warten,
+      // sonst würde offline womöglich ein zweiter Haushalt angelegt.
+      if (snap.metadata.fromCache) {
+        if (!navigator.onLine) $('#ansicht-laden').innerHTML = '<p class="hinweis">Keine Verbindung – beim ersten Start wird Internet gebraucht.</p>';
+        return;
+      }
+      haushalt = null;
+      abmeldenEintraege?.();
+      zeigeAnsicht('einrichten');
+      return;
+    }
+    const d = snap.docs[0];
+    const neu = { id: d.id, ...d.data() };
+    const wechsel = !haushalt || haushalt.id !== neu.id;
+    haushalt = neu;
+    if (wechsel) beobachteEintraege();
+    else zeichneAlles();
+  }, (e) => zeigeFehlerGlobal(e));
 }
 
-function speichern() {
-  localStorage.setItem(SPEICHER_SCHLUESSEL, JSON.stringify(zustand));
+function beobachteEintraege() {
+  abmeldenEintraege?.();
+  const ref = fs.collection(db, 'haushalte', haushalt.id, 'eintraege');
+  abmeldenEintraege = fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
+    eintraege = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    $('#sync').textContent = snap.metadata.hasPendingWrites ? 'wird synchronisiert …'
+      : snap.metadata.fromCache ? 'offline' : '';
+    const ersterAufruf = $('#ansicht-app').hidden;
+    zeigeAnsicht('app');
+    if (ersterAufruf) formularZuruecksetzen();
+    zeichneAlles();
+  }, (e) => zeigeFehlerGlobal(e));
 }
 
-function pruefeDaten(d) {
-  if (!d || !Array.isArray(d.personen) || d.personen.length !== 2 || !Array.isArray(d.eintraege)) {
-    throw new Error('Ungültiges Datenformat');
-  }
-  for (const e of d.eintraege) {
-    const ok = Number.isInteger(e.betragCent) && (e.bezahltVon === 0 || e.bezahltVon === 1) &&
-      Array.isArray(e.anteile) && e.anteile[0] + e.anteile[1] === e.betragCent;
-    if (!ok) throw new Error('Ungültiger Eintrag: ' + JSON.stringify(e));
-  }
-  return d;
+function zeigeFehlerGlobal(e) {
+  console.error(e);
+  const text = e.code === 'permission-denied'
+    ? 'Kein Zugriff – sind die Firestore-Regeln eingespielt?'
+    : 'Fehler bei der Verbindung: ' + (e.code || e.message);
+  zeigeAnsicht(haushalt ? 'app' : 'einrichten');
+  fehler(text);
+  $('#fehler-einrichten').textContent = text;
 }
 
-const name = (i) => zustand.personen[i];
-const heute = () => new Date().toISOString().slice(0, 10);
-const neueId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+$('#form-einrichten').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const mail1 = f.mail1.value.trim().toLowerCase();
+  if (mail1 === meineMail()) { $('#fehler-einrichten').textContent = 'Bitte die Adresse der anderen Person eintragen.'; return; }
+  try {
+    await fs.setDoc(fs.doc(db, 'haushalte', neueId()), {
+      mitglieder: [meineMail(), mail1],
+      personen: [f.name0.value.trim(), f.name1.value.trim()],
+      erstellt: fs.serverTimestamp(),
+    });
+  } catch (e) {
+    $('#fehler-einrichten').textContent = 'Anlegen fehlgeschlagen: ' + (e.code || e.message);
+  }
+});
 
 // ---------- Darstellung ----------
 function zeichneAlles() {
+  if (!haushalt) return;
   zeichnePersonen();
   zeichneBilanz();
   zeichneListe();
@@ -47,16 +139,16 @@ function zeichneAlles() {
 }
 
 function zeichnePersonen() {
-  document.querySelectorAll('.personen-auswahl').forEach((sel) => {
-    const alt = sel.value || '0';
-    sel.innerHTML = zustand.personen.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
+  $$('.personen-auswahl').forEach((sel) => {
+    const alt = sel.value || String(meinIndex());
+    sel.innerHTML = haushalt.personen.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
     sel.value = alt;
   });
   aktualisiereAusgleichEmpfaenger();
 }
 
 function zeichneBilanz() {
-  const s = Logik.saldo(zustand.eintraege);
+  const s = Logik.saldo(eintraege);
   const el = $('#bilanz');
   if (s === 0) {
     el.innerHTML = `<p class="gross">Alles ausgeglichen</p><p class="hinweis">${esc(name(0))} und ${esc(name(1))} sind quitt.</p>`;
@@ -71,7 +163,7 @@ function zeichneBilanz() {
 
 function zeichneListe() {
   const liste = $('#liste');
-  const sortiert = [...zustand.eintraege].sort((a, b) =>
+  const sortiert = [...eintraege].sort((a, b) =>
     b.datum.localeCompare(a.datum) || (b.erstellt || 0) - (a.erstellt || 0));
   if (!sortiert.length) {
     liste.innerHTML = '<li class="leer">Noch keine Einträge.</li>';
@@ -79,11 +171,10 @@ function zeichneListe() {
   }
   liste.innerHTML = sortiert.map((e) => {
     const datum = new Date(e.datum + 'T00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
-    let titel, detail, wirkung;
+    let titel, detail, wirkung = '';
     if (e.typ === 'ausgleich') {
       titel = 'Ausgleichszahlung';
       detail = `${esc(name(e.bezahltVon))} → ${esc(name(1 - e.bezahltVon))}`;
-      wirkung = '';
     } else {
       titel = esc(e.beschreibung);
       detail = `${esc(name(e.bezahltVon))} hat bezahlt · ${beschreibeAufteilung(e)}`;
@@ -93,7 +184,7 @@ function zeichneListe() {
         ? `<span class="wirkung">${esc(name(andere))}: ${Logik.formatBetrag(geliehen)}</span>`
         : '<span class="wirkung">nichts zu teilen</span>';
     }
-    return `<li class="eintrag ${e.typ}${e.id === bearbeiteId ? ' markiert' : ''}" data-id="${e.id}">
+    return `<li class="eintrag ${e.typ}${e.id === bearbeiteId ? ' markiert' : ''}" data-id="${esc(e.id)}">
       <span class="datum">${datum}</span>
       <span class="text"><strong>${titel}</strong><small>${detail}</small></span>
       <span class="betrag">${Logik.formatBetrag(e.betragCent)}${wirkung}</span>
@@ -123,13 +214,18 @@ function fehler(text) {
   $('#fehler').textContent = text || '';
 }
 
+// Schreibvorgänge nicht abwarten: Firestore übernimmt sie sofort lokal und
+// synchronisiert im Hintergrund (auch offline). Fehler werden trotzdem angezeigt.
+function schreibe(promise) {
+  promise.catch((e) => fehler('Speichern fehlgeschlagen: ' + (e.code || e.message)));
+}
+
 // ---------- Formular Ausgabe ----------
-const fa = $('#form-ausgabe');
+const fa_ = $('#form-ausgabe');
 
 function aktualisiereWertFeld() {
-  const modus = fa.modus.value;
-  const feld = $('#feld-wert');
-  feld.hidden = !(modus === 'prozent' || modus === 'betrag');
+  const modus = fa_.modus.value;
+  $('#feld-wert').hidden = !(modus === 'prozent' || modus === 'betrag');
   $('#feld-wert-text').textContent = modus === 'prozent'
     ? `Anteil von ${name(0)} (%)`
     : `Anteil von ${name(0)} (€)`;
@@ -138,30 +234,30 @@ function aktualisiereWertFeld() {
 
 /** Liest das Ausgabe-Formular aus; wirft bei ungültigen Eingaben. */
 function leseAusgabe() {
-  const betragCent = Logik.parseBetrag(fa.betrag.value);
+  const betragCent = Logik.parseBetrag(fa_.betrag.value);
   if (!betragCent) throw new Error('Bitte einen gültigen Betrag größer 0 eingeben.');
-  const bezahltVon = Number(fa.bezahltVon.value);
-  const modus = fa.modus.value;
+  const bezahltVon = Number(fa_.bezahltVon.value);
+  const modus = fa_.modus.value;
   let wert = null;
   if (modus === 'prozent') {
-    wert = Number(fa.wert.value.replace(',', '.'));
-    if (fa.wert.value.trim() === '' || Number.isNaN(wert)) throw new Error('Bitte einen Prozentwert eingeben.');
+    wert = Number(fa_.wert.value.replace(',', '.'));
+    if (fa_.wert.value.trim() === '' || Number.isNaN(wert)) throw new Error('Bitte einen Prozentwert eingeben.');
   } else if (modus === 'betrag') {
-    wert = Logik.parseBetrag(fa.wert.value);
+    wert = Logik.parseBetrag(fa_.wert.value);
     if (wert === null) throw new Error('Bitte den Anteil als Betrag eingeben.');
   }
   const anteile = Logik.berechneAnteile(betragCent, bezahltVon, modus, wert);
   return {
     typ: 'ausgabe',
-    beschreibung: fa.beschreibung.value.trim(),
-    betragCent, datum: fa.datum.value, bezahltVon, modus, wert, anteile,
+    beschreibung: fa_.beschreibung.value.trim(),
+    betragCent, datum: fa_.datum.value, bezahltVon, modus, wert, anteile,
   };
 }
 
 function aktualisiereVorschau() {
   const v = $('#vorschau');
   try {
-    if (!fa.betrag.value.trim()) { v.textContent = ''; return; }
+    if (!fa_.betrag.value.trim()) { v.textContent = ''; return; }
     const e = leseAusgabe();
     v.textContent = `${name(0)}: ${Logik.formatBetrag(e.anteile[0])} · ${name(1)}: ${Logik.formatBetrag(e.anteile[1])}`;
   } catch {
@@ -170,8 +266,9 @@ function aktualisiereVorschau() {
 }
 
 function formularZuruecksetzen() {
-  fa.reset();
-  fa.datum.value = heute();
+  fa_.reset();
+  fa_.datum.value = heute();
+  fa_.bezahltVon.value = String(meinIndex());
   bearbeiteId = null;
   $('#btn-speichern').textContent = 'Hinzufügen';
   $('#btn-abbrechen').hidden = true;
@@ -179,47 +276,43 @@ function formularZuruecksetzen() {
   zeichneListe();
 }
 
-fa.addEventListener('submit', (ev) => {
+fa_.addEventListener('submit', (ev) => {
   ev.preventDefault();
   try {
     const daten = leseAusgabe();
     if (bearbeiteId) {
-      const i = zustand.eintraege.findIndex((e) => e.id === bearbeiteId);
-      zustand.eintraege[i] = { ...zustand.eintraege[i], ...daten };
+      schreibe(fs.updateDoc(eintragRef(bearbeiteId), { ...daten, geaendertVon: meineMail() }));
     } else {
-      zustand.eintraege.push({ id: neueId(), erstellt: Date.now(), ...daten });
+      schreibe(fs.setDoc(eintragRef(neueId()), { ...daten, erstellt: Date.now(), erstelltVon: meineMail() }));
     }
-    speichern();
     fehler('');
     formularZuruecksetzen();
-    zeichneBilanz();
-    fa.beschreibung.focus();
+    fa_.beschreibung.focus();
   } catch (e) {
     fehler(e.message);
   }
 });
 
-fa.modus.addEventListener('change', aktualisiereWertFeld);
-fa.addEventListener('input', aktualisiereVorschau);
+fa_.modus.addEventListener('change', aktualisiereWertFeld);
+fa_.addEventListener('input', aktualisiereVorschau);
 $('#btn-abbrechen').addEventListener('click', formularZuruecksetzen);
 
 function bearbeiten(id) {
-  const e = zustand.eintraege.find((x) => x.id === id);
+  const e = eintraege.find((x) => x.id === id);
   if (!e) return;
   zeigeTab('ausgabe');
   bearbeiteId = id;
-  fa.beschreibung.value = e.beschreibung;
-  fa.betrag.value = (e.betragCent / 100).toFixed(2).replace('.', ',');
-  fa.datum.value = e.datum;
-  fa.bezahltVon.value = String(e.bezahltVon);
-  fa.modus.value = e.modus;
-  fa.wert.value = e.modus === 'betrag' ? (e.wert / 100).toFixed(2).replace('.', ',')
-    : e.modus === 'prozent' ? String(e.wert) : '';
+  fa_.beschreibung.value = e.beschreibung;
+  fa_.betrag.value = centAlsText(e.betragCent);
+  fa_.datum.value = e.datum;
+  fa_.bezahltVon.value = String(e.bezahltVon);
+  fa_.modus.value = e.modus;
+  fa_.wert.value = e.modus === 'betrag' ? centAlsText(e.wert) : e.modus === 'prozent' ? String(e.wert) : '';
   $('#btn-speichern').textContent = 'Änderung speichern';
   $('#btn-abbrechen').hidden = false;
   aktualisiereWertFeld();
   zeichneListe();
-  fa.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  fa_.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 // ---------- Formular Ausgleich ----------
@@ -232,11 +325,11 @@ function aktualisiereAusgleichEmpfaenger() {
 fg.von.addEventListener('change', aktualisiereAusgleichEmpfaenger);
 
 $('#btn-alles-ausgleichen').addEventListener('click', () => {
-  const s = Logik.saldo(zustand.eintraege);
+  const s = Logik.saldo(eintraege);
   if (s === 0) { fehler('Es ist nichts offen.'); return; }
   fg.von.value = s > 0 ? '1' : '0';
   aktualisiereAusgleichEmpfaenger();
-  fg.betrag.value = (Math.abs(s) / 100).toFixed(2).replace('.', ',');
+  fg.betrag.value = centAlsText(Math.abs(s));
   fehler('');
 });
 
@@ -245,25 +338,26 @@ fg.addEventListener('submit', (ev) => {
   const betragCent = Logik.parseBetrag(fg.betrag.value);
   if (!betragCent) { fehler('Bitte einen gültigen Betrag größer 0 eingeben.'); return; }
   const von = Number(fg.von.value);
-  zustand.eintraege.push({
-    id: neueId(), erstellt: Date.now(), typ: 'ausgleich', beschreibung: 'Ausgleichszahlung',
-    betragCent, datum: fg.datum.value, bezahltVon: von, anteile: Logik.ausgleichsAnteile(von, betragCent),
-  });
-  speichern();
+  schreibe(fs.setDoc(eintragRef(neueId()), {
+    typ: 'ausgleich', beschreibung: 'Ausgleichszahlung', betragCent, datum: fg.datum.value,
+    bezahltVon: von, anteile: Logik.ausgleichsAnteile(von, betragCent),
+    erstellt: Date.now(), erstelltVon: meineMail(),
+  }));
   fehler('');
   fg.reset();
   fg.datum.value = heute();
-  zeichneAlles();
+  fg.von.value = String(meinIndex());
+  aktualisiereAusgleichEmpfaenger();
 });
 
 // ---------- Tabs ----------
 function zeigeTab(tab) {
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('aktiv', b.dataset.tab === tab));
-  fa.hidden = tab !== 'ausgabe';
+  $$('.tab').forEach((b) => b.classList.toggle('aktiv', b.dataset.tab === tab));
+  fa_.hidden = tab !== 'ausgabe';
   fg.hidden = tab !== 'ausgleich';
   fehler('');
 }
-document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => zeigeTab(b.dataset.tab)));
+$$('.tab').forEach((b) => b.addEventListener('click', () => zeigeTab(b.dataset.tab)));
 
 // ---------- Liste: Bearbeiten / Löschen ----------
 $('#liste').addEventListener('click', (ev) => {
@@ -272,37 +366,77 @@ $('#liste').addEventListener('click', (ev) => {
   const id = knopf.closest('[data-id]').dataset.id;
   if (knopf.dataset.aktion === 'bearbeiten') bearbeiten(id);
   if (knopf.dataset.aktion === 'loeschen') {
-    const e = zustand.eintraege.find((x) => x.id === id);
-    if (!confirm(`„${e.beschreibung}“ (${Logik.formatBetrag(e.betragCent)}) löschen?`)) return;
-    zustand.eintraege = zustand.eintraege.filter((x) => x.id !== id);
+    const e = eintraege.find((x) => x.id === id);
+    if (!e || !confirm(`„${e.beschreibung}“ (${Logik.formatBetrag(e.betragCent)}) löschen?`)) return;
     if (bearbeiteId === id) formularZuruecksetzen();
-    speichern();
-    zeichneAlles();
+    schreibe(fs.deleteDoc(eintragRef(id)));
   }
 });
 
-// ---------- Einstellungen, Export, Import ----------
+// ---------- Einstellungen ----------
 const dlg = $('#dlg-einstellungen');
 const fe = $('#form-einstellungen');
 
 $('#btn-einstellungen').addEventListener('click', () => {
   fe.name0.value = name(0);
   fe.name1.value = name(1);
+  fe.mail1.value = haushalt.mitglieder[1];
+  // Person 2 soll sich nicht versehentlich selbst aussperren.
+  fe.mail1.disabled = meinIndex() === 1;
+  $('#btn-lokal-uebernehmen').hidden = !lokaleDaten();
   dlg.showModal();
 });
 
 dlg.addEventListener('close', () => {
   if (dlg.returnValue !== 'speichern') return;
   const n0 = fe.name0.value.trim(), n1 = fe.name1.value.trim();
-  if (n0 && n1) {
-    zustand.personen = [n0, n1];
-    speichern();
-    zeichneAlles();
-  }
+  const mail1 = fe.mail1.value.trim().toLowerCase();
+  if (!n0 || !n1 || !mail1) return;
+  if (mail1 === haushalt.mitglieder[0]) { fehler('Person 2 braucht eine andere Adresse als Person 1.'); return; }
+  schreibe(fs.updateDoc(fs.doc(db, 'haushalte', haushalt.id), {
+    personen: [n0, n1],
+    mitglieder: [haushalt.mitglieder[0], mail1],
+  }));
 });
 
+// ---------- Export / Import ----------
+function pruefeEintraege(liste) {
+  if (!Array.isArray(liste)) throw new Error('Ungültiges Datenformat');
+  for (const e of liste) {
+    const ok = Number.isInteger(e.betragCent) && e.betragCent > 0 && (e.bezahltVon === 0 || e.bezahltVon === 1) &&
+      Array.isArray(e.anteile) && e.anteile[0] + e.anteile[1] === e.betragCent &&
+      ['ausgabe', 'ausgleich'].includes(e.typ) && /^\d{4}-\d{2}-\d{2}$/.test(e.datum);
+    if (!ok) throw new Error('Ungültiger Eintrag: ' + JSON.stringify(e));
+  }
+  return liste;
+}
+
+function lokaleDaten() {
+  try {
+    const d = JSON.parse(localStorage.getItem(ALTER_SPEICHER));
+    return d && Array.isArray(d.eintraege) && d.eintraege.length ? d : null;
+  } catch { return null; }
+}
+
+/** Ersetzt alle Einträge des Haushalts (in Paketen, Firestore erlaubt max. 500 pro Batch). */
+async function ersetzeAlleEintraege(neue) {
+  const ops = [
+    ...eintraege.map((e) => (b) => b.delete(eintragRef(e.id))),
+    ...neue.map((e) => {
+      const { id, ...rest } = e;
+      return (b) => b.set(eintragRef(id || neueId()), { ...rest, wert: rest.wert ?? null });
+    }),
+  ];
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = fs.writeBatch(db);
+    ops.slice(i, i + 400).forEach((op) => op(batch));
+    await batch.commit();
+  }
+}
+
 $('#btn-export').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(zustand, null, 2)], { type: 'application/json' });
+  const daten = { personen: haushalt.personen, eintraege };
+  const blob = new Blob([JSON.stringify(daten, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `kassensturz-${heute()}.json`;
@@ -310,24 +444,35 @@ $('#btn-export').addEventListener('click', () => {
   URL.revokeObjectURL(a.href);
 });
 
+async function importiere(daten) {
+  const neue = pruefeEintraege(daten.eintraege);
+  if (!confirm(`${neue.length} Einträge übernehmen? Die ${eintraege.length} vorhandenen Einträge werden ersetzt.`)) return false;
+  await ersetzeAlleEintraege(neue);
+  formularZuruecksetzen();
+  dlg.close();
+  return true;
+}
+
 $('#datei-import').addEventListener('change', async (ev) => {
   const datei = ev.target.files[0];
   ev.target.value = '';
   if (!datei) return;
   try {
-    const daten = pruefeDaten(JSON.parse(await datei.text()));
-    if (!confirm(`${daten.eintraege.length} Einträge importieren? Die aktuellen Daten werden ersetzt.`)) return;
-    zustand = daten;
-    speichern();
-    formularZuruecksetzen();
-    zeichneAlles();
-    dlg.close();
+    await importiere(JSON.parse(await datei.text()));
   } catch (e) {
     alert('Import fehlgeschlagen: ' + e.message);
   }
 });
 
-// ---------- Start ----------
-fa.datum.value = heute();
-fg.datum.value = heute();
-zeichneAlles();
+$('#btn-lokal-uebernehmen').addEventListener('click', async () => {
+  try {
+    if (await importiere(lokaleDaten())) localStorage.removeItem(ALTER_SPEICHER);
+  } catch (e) {
+    alert('Übernahme fehlgeschlagen: ' + e.message);
+  }
+});
+
+// ---------- PWA ----------
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service Worker:', e));
+}

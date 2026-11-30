@@ -2,87 +2,128 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Kassensturz – Ausgaben teilen</title>
+  <meta name="theme-color" content="#2f7d6d">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
     <h1>Kassensturz</h1>
-    <button id="btn-einstellungen" class="leise" title="Namen &amp; Daten">⚙︎</button>
+    <span id="sync" class="hinweis"></span>
+    <button id="btn-einstellungen" class="leise" title="Einstellungen" hidden>⚙︎</button>
   </header>
 
   <main>
-    <section id="bilanz" class="karte bilanz"></section>
-
-    <section class="karte">
-      <div class="tabs">
-        <button class="tab aktiv" data-tab="ausgabe">Ausgabe</button>
-        <button class="tab" data-tab="ausgleich">Ausgleich</button>
-      </div>
-
-      <form id="form-ausgabe">
-        <label>Beschreibung
-          <input name="beschreibung" required maxlength="100" placeholder="z. B. Einkauf Supermarkt">
-        </label>
-        <div class="zeile">
-          <label>Betrag (€)
-            <input name="betrag" required inputmode="decimal" placeholder="0,00">
-          </label>
-          <label>Datum
-            <input name="datum" type="date" required>
-          </label>
-        </div>
-        <label>Bezahlt von
-          <select name="bezahltVon" class="personen-auswahl"></select>
-        </label>
-        <label>Aufteilung
-          <select name="modus">
-            <option value="gleich">Halbe-halbe</option>
-            <option value="prozent">Nach Prozent</option>
-            <option value="betrag">Nach Betrag</option>
-            <option value="voll">Andere Person schuldet alles</option>
-          </select>
-        </label>
-        <label id="feld-wert" hidden><span id="feld-wert-text"></span>
-          <input name="wert" inputmode="decimal">
-        </label>
-        <p id="vorschau" class="hinweis"></p>
-        <div class="aktionen">
-          <button type="submit" id="btn-speichern">Hinzufügen</button>
-          <button type="button" id="btn-abbrechen" class="leise" hidden>Abbrechen</button>
-        </div>
-      </form>
-
-      <form id="form-ausgleich" hidden>
-        <div class="zeile">
-          <label>Von
-            <select name="von" class="personen-auswahl"></select>
-          </label>
-          <label>An
-            <input name="an" disabled>
-          </label>
-        </div>
-        <div class="zeile">
-          <label>Betrag (€)
-            <input name="betrag" required inputmode="decimal" placeholder="0,00">
-          </label>
-          <label>Datum
-            <input name="datum" type="date" required>
-          </label>
-        </div>
-        <div class="aktionen">
-          <button type="submit">Zahlung eintragen</button>
-          <button type="button" id="btn-alles-ausgleichen" class="leise">Offenen Betrag übernehmen</button>
-        </div>
-      </form>
-      <p id="fehler" class="fehler" role="alert"></p>
+    <!-- Ladeanzeige -->
+    <section id="ansicht-laden" class="karte zentriert">
+      <p class="hinweis">Lädt …</p>
     </section>
 
-    <section class="karte">
-      <h2>Verlauf</h2>
-      <ul id="liste" class="liste"></ul>
+    <!-- Anmeldung -->
+    <section id="ansicht-anmelden" class="karte zentriert" hidden>
+      <h2>Willkommen</h2>
+      <p class="hinweis">Gemeinsame Ausgaben für zwei – auf beiden Handys immer auf dem gleichen Stand.</p>
+      <button id="btn-anmelden">Mit Google anmelden</button>
+      <p id="fehler-anmelden" class="fehler" role="alert"></p>
     </section>
+
+    <!-- Haushalt einrichten -->
+    <section id="ansicht-einrichten" class="karte" hidden>
+      <h2>Haushalt einrichten</h2>
+      <p class="hinweis">Angemeldet als <strong class="meine-mail"></strong>.
+        Hat dich die andere Person schon eingetragen, erscheint der Haushalt hier automatisch.
+        Sonst lege ihn jetzt an:</p>
+      <form id="form-einrichten">
+        <label>Dein Name <input name="name0" required maxlength="30"></label>
+        <label>Name der anderen Person <input name="name1" required maxlength="30"></label>
+        <label>Google-Adresse der anderen Person
+          <input name="mail1" type="email" required placeholder="name@gmail.com">
+        </label>
+        <div class="aktionen">
+          <button type="submit">Haushalt anlegen</button>
+          <button type="button" class="leise btn-abmelden">Abmelden</button>
+        </div>
+        <p id="fehler-einrichten" class="fehler" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Hauptansicht -->
+    <div id="ansicht-app" hidden>
+      <section id="bilanz" class="karte bilanz"></section>
+
+      <section class="karte">
+        <div class="tabs">
+          <button class="tab aktiv" data-tab="ausgabe">Ausgabe</button>
+          <button class="tab" data-tab="ausgleich">Ausgleich</button>
+        </div>
+
+        <form id="form-ausgabe">
+          <label>Beschreibung
+            <input name="beschreibung" required maxlength="100" placeholder="z. B. Einkauf Supermarkt">
+          </label>
+          <div class="zeile">
+            <label>Betrag (€)
+              <input name="betrag" required inputmode="decimal" placeholder="0,00">
+            </label>
+            <label>Datum
+              <input name="datum" type="date" required>
+            </label>
+          </div>
+          <label>Bezahlt von
+            <select name="bezahltVon" class="personen-auswahl"></select>
+          </label>
+          <label>Aufteilung
+            <select name="modus">
+              <option value="gleich">Halbe-halbe</option>
+              <option value="prozent">Nach Prozent</option>
+              <option value="betrag">Nach Betrag</option>
+              <option value="voll">Andere Person schuldet alles</option>
+            </select>
+          </label>
+          <label id="feld-wert" hidden><span id="feld-wert-text"></span>
+            <input name="wert" inputmode="decimal">
+          </label>
+          <p id="vorschau" class="hinweis"></p>
+          <div class="aktionen">
+            <button type="submit" id="btn-speichern">Hinzufügen</button>
+            <button type="button" id="btn-abbrechen" class="leise" hidden>Abbrechen</button>
+          </div>
+        </form>
+
+        <form id="form-ausgleich" hidden>
+          <div class="zeile">
+            <label>Von
+              <select name="von" class="personen-auswahl"></select>
+            </label>
+            <label>An
+              <input name="an" disabled>
+            </label>
+          </div>
+          <div class="zeile">
+            <label>Betrag (€)
+              <input name="betrag" required inputmode="decimal" placeholder="0,00">
+            </label>
+            <label>Datum
+              <input name="datum" type="date" required>
+            </label>
+          </div>
+          <div class="aktionen">
+            <button type="submit">Zahlung eintragen</button>
+            <button type="button" id="btn-alles-ausgleichen" class="leise">Offenen Betrag übernehmen</button>
+          </div>
+        </form>
+        <p id="fehler" class="fehler" role="alert"></p>
+      </section>
+
+      <section class="karte">
+        <h2>Verlauf</h2>
+        <ul id="liste" class="liste"></ul>
+      </section>
+    </div>
   </main>
 
   <dialog id="dlg-einstellungen">
@@ -90,21 +131,30 @@
       <h2>Einstellungen</h2>
       <label>Person 1 <input name="name0" required maxlength="30"></label>
       <label>Person 2 <input name="name1" required maxlength="30"></label>
+      <label>Google-Adresse von Person 2
+        <input name="mail1" type="email" required>
+      </label>
       <div class="aktionen">
         <button value="speichern">Speichern</button>
         <button value="abbrechen" class="leise" formnovalidate>Schließen</button>
       </div>
       <hr>
       <h3>Daten</h3>
-      <p class="hinweis">Die Daten liegen nur in diesem Browser. Zum Sichern oder Übertragen exportieren.</p>
+      <p class="hinweis">Sicherung als Datei. Ein Import ersetzt alle Einträge des Haushalts.</p>
       <div class="aktionen">
         <button type="button" id="btn-export" class="leise">Exportieren</button>
         <label class="knopf leise">Importieren<input type="file" id="datei-import" accept=".json" hidden></label>
+        <button type="button" id="btn-lokal-uebernehmen" class="leise" hidden>Daten aus diesem Browser übernehmen</button>
+      </div>
+      <hr>
+      <p class="hinweis">Angemeldet als <strong class="meine-mail"></strong></p>
+      <div class="aktionen">
+        <button type="button" class="leise btn-abmelden">Abmelden</button>
       </div>
     </form>
   </dialog>
 
   <script src="logik.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

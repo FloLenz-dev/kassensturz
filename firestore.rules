@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// Zugriff nur für die (höchstens zwei) Mitglieder eines Haushalts.
+// Einspielen: Firebase-Konsole → Firestore → Regeln → Inhalt ersetzen → Veröffentlichen.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function angemeldet() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function istMitglied(haushalt) {
+      return angemeldet() && request.auth.token.email in haushalt.mitglieder;
+    }
+    function gueltigerHaushalt(d) {
+      return d.mitglieder is list && d.mitglieder.size() == 2
+        && d.personen is list && d.personen.size() == 2
+        && d.personen[0] is string && d.personen[1] is string
+        && d.personen[0].size() <= 30 && d.personen[1].size() <= 30;
+    }
+    function gueltigerEintrag(e) {
+      return e.typ in ['ausgabe', 'ausgleich']
+        && e.betragCent is int && e.betragCent > 0
+        && e.bezahltVon in [0, 1]
+        && e.anteile is list && e.anteile.size() == 2
+        && e.anteile[0] is int && e.anteile[1] is int
+        && e.anteile[0] >= 0 && e.anteile[1] >= 0
+        && e.anteile[0] + e.anteile[1] == e.betragCent
+        && e.beschreibung is string && e.beschreibung.size() <= 100
+        && e.datum is string && e.datum.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    match /haushalte/{hid} {
+      allow read: if istMitglied(resource.data);
+      // Wer anlegt, steht an erster Stelle.
+      allow create: if angemeldet() && gueltigerHaushalt(request.resource.data)
+        && request.resource.data.mitglieder[0] == request.auth.token.email;
+      // Namen und Partner-Adresse dürfen geändert werden, die erste Person nicht.
+      allow update: if istMitglied(resource.data) && gueltigerHaushalt(request.resource.data)
+        && request.resource.data.mitglieder[0] == resource.data.mitglieder[0];
+      allow delete: if false;
+
+      match /eintraege/{eid} {
+        function mitgliedHier() {
+          return istMitglied(get(/databases/$(database)/documents/haushalte/$(hid)).data);
+        }
+        allow read, delete: if mitgliedHier();
+        allow create, update: if mitgliedHier() && gueltigerEintrag(request.resource.data);
+      }
+    }
+  }
+}
