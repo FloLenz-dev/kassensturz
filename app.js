@@ -232,6 +232,7 @@ function zeichneListe() {
 let toastTimer = null;
 function toast(text) {
   const el = $('#toast');
+  if (!el) return; // z. B. kurz nach einem Update mit noch altem index.html
   el.textContent = text;
   el.classList.add('sichtbar');
   clearTimeout(toastTimer);
