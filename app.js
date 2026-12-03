@@ -10,6 +10,7 @@ let nutzer = null;          // Firebase-User
 let haushalt = null;        // { id, mitglieder, personen }
 let eintraege = [];
 let bearbeiteId = null;
+let offenId = null;          // angetippter Eintrag, zeigt Bearbeiten/Löschen
 let abmeldenHaushalte = null;
 let abmeldenEintraege = null;
 
@@ -157,17 +158,29 @@ function zeichnePersonen() {
   aktualisiereAusgleichEmpfaenger();
 }
 
+const initiale = (i) => esc((name(i) || '?').trim().charAt(0).toUpperCase() || '?');
+const avatar = (i, extra = '') => `<span class="avatar p${i} ${extra}" aria-hidden="true">${initiale(i)}</span>`;
+
 function zeichneBilanz() {
   const s = Logik.saldo(eintraege);
   const el = $('#bilanz');
+  const ich = meinIndex(), du = 1 - ich;
+  const paar = `<div class="paar">${avatar(0)}${avatar(1)}</div>`;
   if (s === 0) {
-    el.innerHTML = `<p class="gross">Alles ausgeglichen</p><p class="hinweis">${esc(name(0))} und ${esc(name(1))} sind quitt.</p>`;
+    el.innerHTML = `${paar}<p class="gross">Ihr seid quitt</p>
+      <p class="unter">Alles ausgeglichen zwischen ${esc(name(0))} und ${esc(name(1))}.</p>`;
     el.dataset.stand = 'null';
+    return;
+  }
+  // s > 0: Person 1 schuldet Person 0.
+  const glaeubiger = s > 0 ? 0 : 1;
+  const betrag = Logik.formatBetrag(Math.abs(s));
+  if (glaeubiger === ich) {
+    el.innerHTML = `${paar}<p class="unter">Du bekommst von ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
+    el.dataset.stand = 'plus';
   } else {
-    const schuldner = s > 0 ? 1 : 0;
-    el.innerHTML = `<p class="hinweis">${esc(name(schuldner))} schuldet ${esc(name(1 - schuldner))}</p>
-      <p class="gross">${Logik.formatBetrag(Math.abs(s))}</p>`;
-    el.dataset.stand = 'offen';
+    el.innerHTML = `${paar}<p class="unter">Du schuldest ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
+    el.dataset.stand = 'minus';
   }
 }
 
@@ -176,34 +189,53 @@ function zeichneListe() {
   const sortiert = [...eintraege].sort((a, b) =>
     b.datum.localeCompare(a.datum) || (b.erstellt || 0) - (a.erstellt || 0));
   if (!sortiert.length) {
-    liste.innerHTML = '<li class="leer">Noch keine Einträge.</li>';
+    liste.innerHTML = `<li class="leer"><span class="leer-symbol" aria-hidden="true">🧾</span>
+      Noch nichts eingetragen.<br>Die erste gemeinsame Ausgabe kommt bestimmt!</li>`;
     return;
   }
+  const ich = meinIndex();
+  let monat = '';
   liste.innerHTML = sortiert.map((e) => {
-    const datum = new Date(e.datum + 'T00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
-    let titel, detail, wirkung = '';
+    const d = new Date(e.datum + 'T00:00');
+    const m = d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+    const kopf = m !== monat ? `<li class="monat">${esc(m)}</li>` : '';
+    monat = m;
+    const tag = d.toLocaleDateString('de-DE', { day: '2-digit', month: 'short' });
+    const zahler = e.bezahltVon;
+    let titel, detail, wirkung;
     if (e.typ === 'ausgleich') {
-      titel = 'Ausgleichszahlung';
-      detail = `${esc(name(e.bezahltVon))} → ${esc(name(1 - e.bezahltVon))}`;
+      titel = 'Ausgleich';
+      detail = `${tag} · ${esc(name(zahler))} hat ${esc(name(1 - zahler))} bezahlt`;
+      wirkung = '<span class="wirkung">beglichen</span>';
     } else {
       titel = esc(e.beschreibung);
-      detail = `${esc(name(e.bezahltVon))} hat bezahlt · ${beschreibeAufteilung(e)}`;
-      const andere = 1 - e.bezahltVon;
-      const geliehen = e.anteile[andere];
-      wirkung = geliehen
-        ? `<span class="wirkung">${esc(name(andere))}: ${Logik.formatBetrag(geliehen)}</span>`
-        : '<span class="wirkung">nichts zu teilen</span>';
+      detail = `${tag} · ${esc(name(zahler))} hat bezahlt · ${beschreibeAufteilung(e)}`;
+      const andere = 1 - zahler;
+      const offen = e.anteile[andere];
+      if (!offen) wirkung = '<span class="wirkung">nichts zu teilen</span>';
+      else if (zahler === ich) wirkung = `<span class="wirkung plus">bekommst ${Logik.formatBetrag(offen)}</span>`;
+      else wirkung = `<span class="wirkung minus">schuldest ${Logik.formatBetrag(offen)}</span>`;
     }
-    return `<li class="eintrag ${e.typ}${e.id === bearbeiteId ? ' markiert' : ''}" data-id="${esc(e.id)}">
-      <span class="datum">${datum}</span>
+    const klassen = [e.typ, e.id === bearbeiteId && 'markiert', e.id === offenId && 'offen'].filter(Boolean).join(' ');
+    return `${kopf}<li class="eintrag ${klassen}" data-id="${esc(e.id)}">
+      ${e.typ === 'ausgleich' ? '<span class="avatar ausgleich-symbol" aria-hidden="true">⇄</span>' : avatar(zahler)}
       <span class="text"><strong>${titel}</strong><small>${detail}</small></span>
       <span class="betrag">${Logik.formatBetrag(e.betragCent)}${wirkung}</span>
       <span class="knoepfe">
-        ${e.typ === 'ausgabe' ? '<button class="leise mini" data-aktion="bearbeiten" title="Bearbeiten">✎</button>' : ''}
-        <button class="leise mini" data-aktion="loeschen" title="Löschen">✕</button>
+        ${e.typ === 'ausgabe' ? '<button class="leise klein" data-aktion="bearbeiten">✎ Bearbeiten</button>' : ''}
+        <button class="leise klein warn" data-aktion="loeschen">✕ Löschen</button>
       </span>
     </li>`;
   }).join('');
+}
+
+let toastTimer = null;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.classList.add('sichtbar');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('sichtbar'), 2000);
 }
 
 function beschreibeAufteilung(e) {
@@ -292,8 +324,10 @@ fa_.addEventListener('submit', (ev) => {
     const daten = leseAusgabe();
     if (bearbeiteId) {
       schreibe(fs.updateDoc(eintragRef(bearbeiteId), { ...daten, geaendertVon: meineMail() }));
+      toast('Änderung gespeichert ✓');
     } else {
       schreibe(fs.setDoc(eintragRef(neueId()), { ...daten, erstellt: Date.now(), erstelltVon: meineMail() }));
+      toast('Ausgabe eingetragen ✓');
     }
     fehler('');
     formularZuruecksetzen();
@@ -353,6 +387,7 @@ fg.addEventListener('submit', (ev) => {
     bezahltVon: von, anteile: Logik.ausgleichsAnteile(von, betragCent),
     erstellt: Date.now(), erstelltVon: meineMail(),
   }));
+  toast('Zahlung eingetragen ✓');
   fehler('');
   fg.reset();
   fg.datum.value = heute();
@@ -372,7 +407,14 @@ $$('.tab').forEach((b) => b.addEventListener('click', () => zeigeTab(b.dataset.t
 // ---------- Liste: Bearbeiten / Löschen ----------
 $('#liste').addEventListener('click', (ev) => {
   const knopf = ev.target.closest('button[data-aktion]');
-  if (!knopf) return;
+  if (!knopf) {
+    // Antippen eines Eintrags blendet Bearbeiten/Löschen ein bzw. aus.
+    const li = ev.target.closest('.eintrag[data-id]');
+    if (!li) return;
+    offenId = offenId === li.dataset.id ? null : li.dataset.id;
+    zeichneListe();
+    return;
+  }
   const id = knopf.closest('[data-id]').dataset.id;
   if (knopf.dataset.aktion === 'bearbeiten') bearbeiten(id);
   if (knopf.dataset.aktion === 'loeschen') {
@@ -380,6 +422,7 @@ $('#liste').addEventListener('click', (ev) => {
     if (!e || !confirm(`„${e.beschreibung}“ (${Logik.formatBetrag(e.betragCent)}) löschen?`)) return;
     if (bearbeiteId === id) formularZuruecksetzen();
     schreibe(fs.deleteDoc(eintragRef(id)));
+    toast('Gelöscht');
   }
 });
 

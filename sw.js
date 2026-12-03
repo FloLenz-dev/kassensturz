@@ -1,6 +1,6 @@
 // Service Worker: macht die App installierbar und offline startfähig.
 // Bei Änderungen an den App-Dateien VERSION erhöhen.
-const VERSION = 'kassensturz-4';
+const VERSION = 'kassensturz-5';
 const APP_DATEIEN = [
   './', './index.html', './style.css', './logik.js', './app.js', './firebase.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',

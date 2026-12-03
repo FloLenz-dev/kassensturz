@@ -12,7 +12,7 @@
 </head>
 <body>
   <header>
-    <h1>Kassensturz</h1>
+    <h1><img src="icons/icon-192.png" alt="" class="logo">Kassensturz</h1>
     <span id="sync" class="hinweis"></span>
     <button id="btn-einstellungen" class="leise" title="Einstellungen" hidden>⚙︎</button>
   </header>
@@ -25,7 +25,8 @@
 
     <!-- Anmeldung -->
     <section id="ansicht-anmelden" class="karte zentriert" hidden>
-      <h2>Willkommen</h2>
+      <img src="icons/icon-192.png" alt="" class="logo-gross">
+      <h2>Schön, dass du da bist!</h2>
       <p class="hinweis">Gemeinsame Ausgaben für zwei – auf beiden Handys immer auf dem gleichen Stand.</p>
       <button id="btn-anmelden">Mit Google anmelden</button>
       <p id="fehler-anmelden" class="fehler" role="alert"></p>
@@ -56,6 +57,7 @@
       <section id="bilanz" class="karte bilanz"></section>
 
       <section class="karte">
+        <h2>Neu eintragen</h2>
         <div class="tabs">
           <button class="tab aktiv" data-tab="ausgabe">Ausgabe</button>
           <button class="tab" data-tab="ausgleich">Ausgleich</button>
@@ -89,7 +91,7 @@
           </label>
           <p id="vorschau" class="hinweis"></p>
           <div class="aktionen">
-            <button type="submit" id="btn-speichern">Hinzufügen</button>
+            <button type="submit" id="btn-speichern" class="haupt">Hinzufügen</button>
             <button type="button" id="btn-abbrechen" class="leise" hidden>Abbrechen</button>
           </div>
         </form>
@@ -112,7 +114,7 @@
             </label>
           </div>
           <div class="aktionen">
-            <button type="submit">Zahlung eintragen</button>
+            <button type="submit" class="haupt">Zahlung eintragen</button>
             <button type="button" id="btn-alles-ausgleichen" class="leise">Offenen Betrag übernehmen</button>
           </div>
         </form>
@@ -125,6 +127,8 @@
       </section>
     </div>
   </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <dialog id="dlg-einstellungen">
     <form method="dialog" id="form-einstellungen">
