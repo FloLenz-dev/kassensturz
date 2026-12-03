@@ -69,10 +69,12 @@ h3 { font-size: 0.95rem; margin: 12px 0 4px; }
 
 /* ---------- Bilanz ---------- */
 .bilanz {
+  position: relative;
+  overflow: hidden;
   text-align: center;
   padding: 22px 18px 26px;
   color: #fff;
-  background: linear-gradient(140deg, var(--akzent), var(--akzent-dunkel));
+  background: linear-gradient(140deg, #2a9474, #1d7259);
   border: 0;
 }
 .bilanz[data-stand="minus"] { background: linear-gradient(140deg, #e27a4e, #c95c36); }
@@ -80,6 +82,22 @@ h3 { font-size: 0.95rem; margin: 12px 0 4px; }
 .bilanz .unter { opacity: 0.92; font-size: 0.95rem; }
 .bilanz .gross { font-size: 2.4rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .bilanz[data-stand="null"] .gross { font-size: 1.7rem; margin-bottom: 2px; }
+.bilanz .gruss { font-weight: 600; font-size: 0.95rem; opacity: 0.95; margin-bottom: 12px; }
+.bilanz::before {
+  content: ''; position: absolute; inset: auto -40px -70px auto; width: 180px; height: 180px;
+  border-radius: 50%; background: rgb(255 255 255 / 0.08); pointer-events: none;
+}
+.bilanz::after {
+  content: ''; position: absolute; inset: -50px auto auto -30px; width: 130px; height: 130px;
+  border-radius: 50%; background: rgb(255 255 255 / 0.07); pointer-events: none;
+}
+.konfetti {
+  position: absolute; top: -10px; width: 8px; height: 12px; border-radius: 2px;
+  animation: konfetti 1.6s cubic-bezier(.25,.6,.4,1) forwards;
+}
+@keyframes konfetti {
+  to { transform: translate(var(--dx), 230px) rotate(var(--dreh)); opacity: 0; }
+}
 .bilanz .paar { display: flex; justify-content: center; margin-bottom: 12px; }
 .bilanz .paar .avatar { width: 44px; height: 44px; font-size: 1.1rem; border: 3px solid rgb(255 255 255 / 0.9); }
 .bilanz .paar .avatar + .avatar { margin-left: -10px; }
@@ -96,7 +114,25 @@ h3 { font-size: 0.95rem; margin: 12px 0 4px; }
 }
 .avatar.p0 { background: var(--p0); }
 .avatar.p1 { background: var(--p1); }
-.avatar.ausgleich-symbol { background: var(--akzent-hell); color: var(--akzent); font-size: 1.1rem; }
+.symbol {
+  position: relative;
+  display: inline-grid; place-items: center;
+  width: 44px; height: 44px; border-radius: 14px;
+  background: var(--hg); font-size: 1.35rem; flex: none;
+}
+.symbol.ausgleich-symbol { background: var(--akzent-hell); }
+.avatar.mini {
+  position: absolute; right: -5px; bottom: -5px;
+  width: 20px; height: 20px; font-size: 0.65rem;
+  border: 2px solid var(--karte);
+}
+.eintrag.offen .avatar.mini { border-color: var(--hg); }
+.eintrag.neu { animation: neu 1.4s ease-out; }
+@keyframes neu {
+  0% { background: var(--akzent-hell); transform: translateY(-6px); opacity: 0; }
+  15% { transform: none; opacity: 1; }
+  100% { background: transparent; }
+}
 
 /* ---------- Texte ---------- */
 .hinweis { color: var(--leise); font-size: 0.9rem; margin: 4px 0; }
@@ -220,4 +256,4 @@ hr { border: 0; border-top: 1px solid var(--linie); margin: 18px 0 8px; }
   transition: opacity 0.2s, transform 0.2s;
 }
 #toast.sichtbar { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: reduce) { #toast, button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #toast, button { transition: none; } .eintrag.neu { animation: none; } }

@@ -78,7 +78,50 @@
     return von === 0 ? [0, betragCent] : [betragCent, 0];
   }
 
-  const Logik = { parseBetrag, formatBetrag, berechneAnteile, saldo, ausgleichsAnteile };
+  // Symbol passend zur Beschreibung. Kurze Stichwörter (≤ 3 Zeichen) nur als ganzes Wort,
+  // längere auch mitten im Wort („Wocheneinkauf“ → einkauf).
+  const SYMBOLE = [
+    ['🍕', ['pizza']],
+    ['🍔', ['burger', 'döner', 'doener', 'imbiss', 'pommes']],
+    ['🍣', ['sushi']],
+    ['🍽️', ['restaurant', 'essen gehen', 'abendessen', 'mittagessen', 'lieferando', 'wolt']],
+    ['☕', ['café', 'cafe', 'kaffee', 'cappuccino']],
+    ['🥐', ['bäcker', 'baecker', 'brötchen', 'frühstück']],
+    ['🍻', ['bier', 'kneipe', 'drinks', 'cocktail', 'bar']],
+    ['🍷', ['wein']],
+    ['🧴', ['drogerie', 'rossmann', 'müller', 'dm']],
+    ['🛒', ['einkauf', 'supermarkt', 'rewe', 'edeka', 'aldi', 'lidl', 'netto', 'penny', 'kaufland', 'markt', 'lebensmittel']],
+    ['🎬', ['kino', 'film']],
+    ['📺', ['netflix', 'disney', 'streaming', 'prime']],
+    ['🎵', ['spotify', 'konzert', 'musik']],
+    ['🏠', ['miete', 'wohnung', 'nebenkosten']],
+    ['⚡', ['strom', 'gas']],
+    ['📶', ['internet', 'wlan', 'handy']],
+    ['⛽', ['tanken', 'benzin', 'diesel', 'sprit']],
+    ['🚆', ['bahn', 'zug', 'ticket', 'öpnv', 'bus']],
+    ['🚕', ['taxi', 'uber']],
+    ['🚗', ['auto', 'parken', 'werkstatt']],
+    ['✈️', ['flug', 'urlaub', 'reise']],
+    ['🏨', ['hotel', 'airbnb', 'ferienwohnung']],
+    ['🎁', ['geschenk', 'geburtstag']],
+    ['💊', ['apotheke', 'arzt', 'medikament']],
+    ['🐾', ['tierfutter', 'futter', 'tierarzt', 'katze', 'hund']],
+    ['🛋️', ['ikea', 'möbel', 'deko']],
+    ['👕', ['kleidung', 'schuhe', 'jacke']],
+    ['🧹', ['putzmittel', 'haushalt', 'putzen']],
+    ['🌷', ['blumen', 'pflanze']],
+    ['🎟️', ['eintritt', 'museum', 'zoo', 'theater']],
+  ].map(([sym, woerter]) => [sym, woerter.map((w) => (w.length <= 3
+    ? new RegExp(`(^|[^a-zäöüß])${w}($|[^a-zäöüß])`)
+    : { test: (t) => t.includes(w) }))]);
+
+  function symbolFuer(beschreibung) {
+    const t = String(beschreibung || '').toLowerCase();
+    for (const [sym, muster] of SYMBOLE) if (muster.some((m) => m.test(t))) return sym;
+    return '🧾';
+  }
+
+  const Logik = { parseBetrag, formatBetrag, berechneAnteile, saldo, ausgleichsAnteile, symbolFuer };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logik;
   else global.Logik = Logik;
 })(typeof window !== 'undefined' ? window : globalThis);

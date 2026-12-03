@@ -46,3 +46,14 @@ test('Saldo und Ausgleich', () => {
   eintraege.push({ bezahltVon: 1, betragCent: 3500, anteile: L.ausgleichsAnteile(1, 3500) });
   assert.equal(L.saldo(eintraege), 0);
 });
+
+test('symbolFuer erkennt typische Ausgaben', () => {
+  assert.equal(L.symbolFuer('Wocheneinkauf Rewe'), '🛒');
+  assert.equal(L.symbolFuer('Pizza Freitagabend'), '🍕');
+  assert.equal(L.symbolFuer('Kinokarten'), '🎬');
+  assert.equal(L.symbolFuer('dm Zahnpasta'), '🧴');
+  assert.equal(L.symbolFuer('Admin-Gebühr'), '🧾');   // „dm“ nur als ganzes Wort
+  assert.equal(L.symbolFuer('Barbecue'), '🧾');       // „bar“ nur als ganzes Wort
+  assert.equal(L.symbolFuer('Miete Dezember'), '🏠');
+  assert.equal(L.symbolFuer(''), '🧾');
+});

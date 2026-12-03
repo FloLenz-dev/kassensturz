@@ -10,7 +10,9 @@ let nutzer = null;          // Firebase-User
 let haushalt = null;        // { id, mitglieder, personen }
 let eintraege = [];
 let bearbeiteId = null;
-let offenId = null;          // angetippter Eintrag, zeigt Bearbeiten/Löschen
+let offenId = null;
+let neuId = null;            // gerade eingetragen → kurz hervorheben
+let letzterSaldo = null;     // für die kleine Feier beim Ausgleichen          // angetippter Eintrag, zeigt Bearbeiten/Löschen
 let abmeldenHaushalte = null;
 let abmeldenEintraege = null;
 
@@ -161,13 +163,21 @@ function zeichnePersonen() {
 const initiale = (i) => esc((name(i) || '?').trim().charAt(0).toUpperCase() || '?');
 const avatar = (i, extra = '') => `<span class="avatar p${i} ${extra}" aria-hidden="true">${initiale(i)}</span>`;
 
+function gruss() {
+  const h = new Date().getHours();
+  const wort = h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
+  return `${wort}, ${esc(name(meinIndex()))}!`;
+}
+
 function zeichneBilanz() {
   const s = Logik.saldo(eintraege);
   const el = $('#bilanz');
   const ich = meinIndex(), du = 1 - ich;
-  const paar = `<div class="paar">${avatar(0)}${avatar(1)}</div>`;
+  const kopf = `<p class="gruss">${gruss()}</p><div class="paar">${avatar(0)}${avatar(1)}</div>`;
+  if (letzterSaldo !== null && letzterSaldo !== 0 && s === 0) konfetti(el);
+  letzterSaldo = s;
   if (s === 0) {
-    el.innerHTML = `${paar}<p class="gross">Ihr seid quitt</p>
+    el.innerHTML = `${kopf}<p class="gross">Ihr seid quitt 🎉</p>
       <p class="unter">Alles ausgeglichen zwischen ${esc(name(0))} und ${esc(name(1))}.</p>`;
     el.dataset.stand = 'null';
     return;
@@ -176,10 +186,10 @@ function zeichneBilanz() {
   const glaeubiger = s > 0 ? 0 : 1;
   const betrag = Logik.formatBetrag(Math.abs(s));
   if (glaeubiger === ich) {
-    el.innerHTML = `${paar}<p class="unter">Du bekommst von ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
+    el.innerHTML = `${kopf}<p class="unter">Du bekommst von ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
     el.dataset.stand = 'plus';
   } else {
-    el.innerHTML = `${paar}<p class="unter">Du schuldest ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
+    el.innerHTML = `${kopf}<p class="unter">Du schuldest ${esc(name(du))}</p><p class="gross">${betrag}</p>`;
     el.dataset.stand = 'minus';
   }
 }
@@ -216,9 +226,13 @@ function zeichneListe() {
       else if (zahler === ich) wirkung = `<span class="wirkung plus">bekommst ${Logik.formatBetrag(offen)}</span>`;
       else wirkung = `<span class="wirkung minus">schuldest ${Logik.formatBetrag(offen)}</span>`;
     }
-    const klassen = [e.typ, e.id === bearbeiteId && 'markiert', e.id === offenId && 'offen'].filter(Boolean).join(' ');
+    const klassen = [e.typ, e.id === bearbeiteId && 'markiert', e.id === offenId && 'offen', e.id === neuId && 'neu']
+      .filter(Boolean).join(' ');
+    const symbol = e.typ === 'ausgleich'
+      ? `<span class="symbol ausgleich-symbol" aria-hidden="true">🤝</span>`
+      : `<span class="symbol" aria-hidden="true">${Logik.symbolFuer(e.beschreibung)}${avatar(zahler, 'mini')}</span>`;
     return `${kopf}<li class="eintrag ${klassen}" data-id="${esc(e.id)}">
-      ${e.typ === 'ausgleich' ? '<span class="avatar ausgleich-symbol" aria-hidden="true">⇄</span>' : avatar(zahler)}
+      ${symbol}
       <span class="text"><strong>${titel}</strong><small>${detail}</small></span>
       <span class="betrag">${Logik.formatBetrag(e.betragCent)}${wirkung}</span>
       <span class="knoepfe">
@@ -227,6 +241,29 @@ function zeichneListe() {
       </span>
     </li>`;
   }).join('');
+}
+
+function konfetti(ziel) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const farben = ['#ffd166', '#ef476f', '#06d6a0', '#4f86d9', '#ffffff'];
+  for (let i = 0; i < 28; i++) {
+    const k = document.createElement('i');
+    k.className = 'konfetti';
+    k.style.left = `${10 + Math.random() * 80}%`;
+    k.style.background = farben[i % farben.length];
+    k.style.setProperty('--dx', `${(Math.random() - 0.5) * 120}px`);
+    k.style.setProperty('--dreh', `${Math.random() * 720 - 360}deg`);
+    k.style.animationDelay = `${Math.random() * 0.25}s`;
+    ziel.appendChild(k);
+    setTimeout(() => k.remove(), 1800);
+  }
+}
+
+// Hervorhebung nur einmal abspielen, nicht bei jedem späteren Neuzeichnen.
+function merkeNeu(id) {
+  neuId = id;
+  setTimeout(() => { if (neuId === id) neuId = null; }, 1500);
+  return id;
 }
 
 let toastTimer = null;
@@ -327,7 +364,7 @@ fa_.addEventListener('submit', (ev) => {
       schreibe(fs.updateDoc(eintragRef(bearbeiteId), { ...daten, geaendertVon: meineMail() }));
       toast('Änderung gespeichert ✓');
     } else {
-      schreibe(fs.setDoc(eintragRef(neueId()), { ...daten, erstellt: Date.now(), erstelltVon: meineMail() }));
+      schreibe(fs.setDoc(eintragRef(merkeNeu(neueId())), { ...daten, erstellt: Date.now(), erstelltVon: meineMail() }));
       toast('Ausgabe eingetragen ✓');
     }
     fehler('');
@@ -383,7 +420,7 @@ fg.addEventListener('submit', (ev) => {
   const betragCent = Logik.parseBetrag(fg.betrag.value);
   if (!betragCent) { fehler('Bitte einen gültigen Betrag größer 0 eingeben.'); return; }
   const von = Number(fg.von.value);
-  schreibe(fs.setDoc(eintragRef(neueId()), {
+  schreibe(fs.setDoc(eintragRef(merkeNeu(neueId())), {
     typ: 'ausgleich', beschreibung: 'Ausgleichszahlung', betragCent, datum: fg.datum.value,
     bezahltVon: von, anteile: Logik.ausgleichsAnteile(von, betragCent),
     erstellt: Date.now(), erstelltVon: meineMail(),
