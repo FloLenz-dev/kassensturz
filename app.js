@@ -89,10 +89,12 @@ function beobachteHaushalt() {
   }, (e) => zeigeFehlerGlobal(e));
 }
 
-function beobachteEintraege() {
+function beobachteEintraege(versuch = 0) {
   abmeldenEintraege?.();
-  const ref = fs.collection(db, 'haushalte', haushalt.id, 'eintraege');
+  const hid = haushalt.id;
+  const ref = fs.collection(db, 'haushalte', hid, 'eintraege');
   abmeldenEintraege = fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
+    versuch = 0;
     eintraege = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     $('#sync').textContent = snap.metadata.hasPendingWrites ? 'wird synchronisiert …'
       : snap.metadata.fromCache ? 'offline' : '';
@@ -100,7 +102,15 @@ function beobachteEintraege() {
     zeigeAnsicht('app');
     if (ersterAufruf) formularZuruecksetzen();
     zeichneAlles();
-  }, (e) => zeigeFehlerGlobal(e));
+  }, (e) => {
+    // Direkt nach dem Anlegen kennt der Server den Haushalt noch nicht, die Regeln
+    // lehnen das Mitlesen dann ab. Der Listener ist damit tot – kurz warten, neu starten.
+    if (e.code === 'permission-denied' && versuch < 5) {
+      setTimeout(() => { if (haushalt?.id === hid) beobachteEintraege(versuch + 1); }, 1000 * (versuch + 1));
+      return;
+    }
+    zeigeFehlerGlobal(e);
+  });
 }
 
 function zeigeFehlerGlobal(e) {
