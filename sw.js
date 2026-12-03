@@ -1,6 +1,6 @@
 // Service Worker: macht die App installierbar und offline startfähig.
 // Bei Änderungen an den App-Dateien VERSION erhöhen.
-const VERSION = 'kassensturz-5';
+const VERSION = 'kassensturz-6';
 const APP_DATEIEN = [
   './', './index.html', './style.css', './logik.js', './app.js', './firebase.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
@@ -38,7 +38,8 @@ self.addEventListener('fetch', (ev) => {
   // Eigene Dateien: Netz zuerst (damit Updates sofort ankommen), offline aus dem Cache.
   if (url.origin === self.location.origin) {
     ev.respondWith(
-      fetch(req)
+      // no-cache: am Server nachfragen statt bis zu 10 min den HTTP-Cache von GitHub Pages zu nutzen.
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((antwort) => {
           if (antwort.ok) {
             const kopie = antwort.clone(); // vor der Rückgabe klonen, sonst ist der Body schon gelesen
