@@ -116,7 +116,7 @@ function beobachteEintraege(versuch = 0) {
 function zeigeFehlerGlobal(e) {
   console.error(e);
   const text = e.code === 'permission-denied'
-    ? 'Kein Zugriff – sind die Firestore-Regeln eingespielt?'
+    ? `Kein Zugriff – ist ${meineMail()} freigeschaltet (config/zugang) und sind die Firestore-Regeln eingespielt?`
     : 'Fehler bei der Verbindung: ' + (e.code || e.message);
   zeigeAnsicht(haushalt ? 'app' : 'einrichten');
   fehler(text);

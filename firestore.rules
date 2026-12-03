@@ -1,15 +1,25 @@
 rules_version = '2';
 
-// Zugriff nur für die (höchstens zwei) Mitglieder eines Haushalts.
+// Zugriff nur für freigeschaltete Konten und nur auf den eigenen Haushalt.
 // Einspielen: Firebase-Konsole → Firestore → Regeln → Inhalt ersetzen → Veröffentlichen.
+//
+// Freigeschaltet ist, wessen Google-Adresse (kleingeschrieben) im Feld `adressen`
+// (Typ array) des Dokuments config/zugang steht. Das Dokument wird nur in der
+// Konsole gepflegt und ist über die App weder lesbar noch änderbar – so stehen
+// die Adressen nicht in diesem öffentlichen Repo.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function angemeldet() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
+    function freigeschaltet() {
+      let zugang = /databases/$(database)/documents/config/zugang;
+      return angemeldet() && exists(zugang)
+        && request.auth.token.email.lower() in get(zugang).data.adressen;
+    }
     function istMitglied(haushalt) {
-      return angemeldet() && request.auth.token.email in haushalt.mitglieder;
+      return freigeschaltet() && request.auth.token.email in haushalt.mitglieder;
     }
     function gueltigerHaushalt(d) {
       return d.mitglieder is list && d.mitglieder.size() == 2
@@ -29,10 +39,14 @@ service cloud.firestore {
         && e.datum is string && e.datum.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    match /config/{dok} {
+      allow read, write: if false;
+    }
+
     match /haushalte/{hid} {
       allow read: if istMitglied(resource.data);
       // Wer anlegt, steht an erster Stelle.
-      allow create: if angemeldet() && gueltigerHaushalt(request.resource.data)
+      allow create: if freigeschaltet() && gueltigerHaushalt(request.resource.data)
         && request.resource.data.mitglieder[0] == request.auth.token.email;
       // Namen und Partner-Adresse dürfen geändert werden, die erste Person nicht.
       allow update: if istMitglied(resource.data) && gueltigerHaushalt(request.resource.data)
